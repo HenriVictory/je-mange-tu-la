@@ -1,0 +1,1275 @@
+<!DOCTYPE html>
+<html lang="fr-CA">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Je mange-tu là?</title>
+  <meta name="description" content="Carte des restos, épiceries et autres établissements alimentaires de Montréal condamnés pour infraction à la Loi sur les produits alimentaires : dates, amendes et motifs.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+
+  <!-- Aperçu du lien quand on le partage (Open Graph) -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Je mange-tu là?">
+  <meta property="og:title" content="Je mange-tu là?">
+  <meta property="og:description" content="Carte des restos, épiceries et autres établissements alimentaires de Montréal condamnés pour infraction à la Loi sur les produits alimentaires : dates, amendes et motifs.">
+  <meta property="og:locale" content="fr_CA">
+  <meta property="og:locale:alternate" content="en_CA">
+  <meta property="og:locale:alternate" content="es_MX">
+  <meta name="twitter:card" content="summary">
+
+  <!-- Leaflet et Leaflet.markercluster depuis cdnjs -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.css">
+
+  <style>
+    /* ======================================================================
+       Langage visuel : panneaux noirs pleins, bordure fine, aucune ombre.
+       Une seule police. La seule couleur vive = les données (jaune/orange/rouge).
+       ====================================================================== */
+    :root {
+      color-scheme: dark;
+      --panneau: #0d0d0d;
+      --surface: #171717;       /* champs et pastilles, posés dans un panneau */
+      --actif: #262626;         /* pastille sélectionnée */
+      --bordure: #262626;
+      --texte: #e5e5e5;
+      --texte-2: #a3a3a3;
+      --rayon: 10px;
+      --police: 14px/1.4 system-ui, sans-serif; /* taille minimale de l'interface */
+    }
+
+    html, body { margin: 0; height: 100%; background: #000; }
+    body { font: var(--police); color: var(--texte); font-variant-numeric: tabular-nums; }
+    [hidden] { display: none !important; } /* « hidden » gagne sur les display plus bas */
+    ::selection { background: #404040; color: #fff; }
+    :focus-visible { outline: 1px solid var(--texte-2); outline-offset: 2px; }
+    button, input { font: inherit; color: inherit; }
+
+    #carte { position: absolute; inset: 0; background: #000; font: var(--police); }
+
+    /* Panneau de base, partagé par tous les éléments posés sur la carte */
+    .panneau {
+      position: absolute; z-index: 1000;
+      background: var(--panneau); border: 1px solid var(--bordure);
+      border-radius: var(--rayon); box-shadow: none;
+    }
+
+    /* --- Barre du haut ---------------------------------------------------- */
+    #barre {
+      top: 10px; left: 50%; transform: translateX(-50%);
+      width: max-content; max-width: calc(100% - 20px); box-sizing: border-box;
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+      padding: 6px;
+    }
+    #barre h1 {
+      margin: 0 4px 0 6px; font-size: 14px; font-weight: 700; white-space: nowrap;
+    }
+
+    /* Champ de recherche sans bordure, compteur intégré à droite */
+    .recherche { position: relative; flex: 1 1 200px; min-width: 160px; }
+    .champ { position: relative; }
+    .champ input {
+      width: 100%; box-sizing: border-box; height: 30px;
+      padding: 0 52px 0 10px;
+      background: var(--surface); border: 0; border-radius: 7px;
+      outline: none; caret-color: var(--texte);
+    }
+    .champ input::placeholder { color: var(--texte-2); }
+    .champ input::-webkit-search-cancel-button { display: none; } /* pas de × natif */
+    #compteur {
+      position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+      color: var(--texte-2); pointer-events: none;
+    }
+
+    /* Liste de résultats, sous le champ */
+    #resultats {
+      position: absolute; top: calc(100% + 12px); left: 0; z-index: 1; width: 400px;
+      box-sizing: border-box; margin: 0; padding: 4px; list-style: none;
+      overflow-y: auto; overscroll-behavior: contain;
+      background: var(--panneau); border: 1px solid var(--bordure); border-radius: var(--rayon);
+    }
+    #resultats li {
+      display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px;
+      min-height: 44px; box-sizing: border-box; padding: 4px 8px; border-radius: 7px; cursor: pointer;
+    }
+    #resultats li:hover { background: var(--surface); }
+    #resultats li.actif { background: var(--actif); }
+    #resultats li.vide { display: block; padding: 11px 8px; color: var(--texte-2); cursor: default; background: none; }
+    #resultats .textes { min-width: 0; }
+    #resultats .textes span {
+      display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    #resultats .adresse { color: var(--texte-2); }
+
+    /* Pastilles (segmented control) : des boutons radio cachés + étiquettes */
+    .segments {
+      display: flex; padding: 2px; gap: 2px;
+      background: var(--surface); border-radius: 7px;
+    }
+    .segments label { position: relative; cursor: pointer; }
+    .segments input { position: absolute; opacity: 0; pointer-events: none; }
+    .segments span {
+      display: block; padding: 0 9px; line-height: 26px; border-radius: 5px;
+      color: var(--texte-2); white-space: nowrap;
+    }
+    .segments label:hover span { color: var(--texte); }
+    .segments input:checked + span { background: var(--actif); color: var(--texte); }
+    .segments input:focus-visible + span { outline: 1px solid var(--texte-2); }
+
+    /* Bouton « Autour de moi » : icône seule */
+    .bouton-icone {
+      display: grid; place-items: center; width: 30px; height: 30px; padding: 0;
+      background: var(--surface); border: 0; border-radius: 7px;
+      color: var(--texte-2); cursor: pointer;
+    }
+    .bouton-icone:hover { color: var(--texte); }
+    #autour-de-moi.en-cours { cursor: wait; animation: pulsation 1s ease-in-out infinite alternate; }
+    @keyframes pulsation { to { opacity: 0.35; } }
+
+    /* Message (géolocalisation) : une ligne de plus dans la barre */
+    #message {
+      flex-basis: 100%; margin: 0; padding: 2px 6px 2px;
+      color: var(--texte);
+    }
+
+    /* --- Panneau info, en bas à gauche : légende + mise en garde ---------- */
+    #info {
+      left: 10px; bottom: 10px; max-width: 330px; padding: 10px 12px;
+    }
+    #legende { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 8px; }
+    #legende span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+    #legende b { font-weight: 400; color: var(--texte-2); }
+    .point {
+      display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+    }
+    #info p { margin: 0; color: var(--texte-2); line-height: 1.45; }
+    #info p + p { margin-top: 6px; }
+    #info a { color: inherit; }
+    #info a:hover { color: var(--texte); }
+    #info strong { color: var(--texte); font-weight: 600; }
+
+    /* --- Classement « Pires établissements » : panneau à droite ------------ */
+    #bouton-classement { width: auto; padding: 0 10px; white-space: nowrap; }
+    #bouton-classement[aria-expanded="true"] { background: var(--actif); color: var(--texte); }
+    #classement {
+      position: fixed; right: 10px; top: calc(var(--hauteur-barre, 44px) + 20px); width: 340px;
+      max-height: calc(100vh - var(--hauteur-barre, 44px) - 140px); /* laisse voir les boutons de zoom */
+      box-sizing: border-box; display: flex; flex-direction: column;
+      visibility: hidden; transform: translateX(calc(100% + 20px));
+      transition: transform 0.2s ease-out, visibility 0s 0.2s;
+    }
+    #classement.ouvert { visibility: visible; transform: none; transition: transform 0.2s ease-out; }
+    @media (prefers-reduced-motion: reduce) { #classement, #classement.ouvert { transition: none; } }
+    #classement header { display: flex; align-items: flex-start; gap: 8px; padding: 10px 10px 8px 14px; }
+    #classement header div { flex: 1; }
+    #classement h2 { margin: 0; font-size: 15px; font-weight: 700; }
+    #classement header p { margin: 2px 0 0; color: var(--texte-2); }
+    #classement ol {
+      margin: 0; padding: 0 4px 4px; list-style: none; overflow-y: auto; overscroll-behavior: contain;
+    }
+    #classement li button {
+      display: grid; grid-template-columns: 22px 1fr auto; align-items: center; gap: 8px;
+      width: 100%; min-height: 44px; box-sizing: border-box; padding: 4px 10px;
+      background: none; border: 0; border-radius: 7px; text-align: left; cursor: pointer;
+    }
+    #classement li button:hover { background: var(--surface); }
+    #classement li button:focus-visible { outline-offset: -1px; }
+    #classement .rang, #classement .detail { color: var(--texte-2); }
+    #classement .rang { text-align: right; }
+    #classement .textes { min-width: 0; }
+    #classement .textes span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #classement .vide { padding: 8px 10px 12px; color: var(--texte-2); }
+
+    /* --- Message clé CARTO manquante -------------------------------------- */
+    #cle-manquante {
+      top: 50%; left: 50%; transform: translate(-50%, -50%);
+      max-width: 340px; padding: 14px 16px; pointer-events: none;
+    }
+    #cle-manquante h2 { margin: 0 0 6px; font-size: 14px; font-weight: 700; }
+    #cle-manquante p { margin: 0; color: var(--texte-2); }
+    #cle-manquante code { color: var(--texte); font: inherit; }
+
+    /* --- Popups Leaflet ---------------------------------------------------- */
+    .leaflet-popup-content-wrapper {
+      background: var(--panneau); color: var(--texte);
+      border: 1px solid var(--bordure); border-radius: var(--rayon); box-shadow: none;
+    }
+    .leaflet-popup-tip {
+      background: var(--panneau); border: 1px solid var(--bordure); box-shadow: none;
+    }
+    .leaflet-popup-content { margin: 14px 16px; font: var(--police); }
+    .leaflet-container a.leaflet-popup-close-button { color: var(--texte-2); top: 4px; right: 4px; }
+    .leaflet-container a.leaflet-popup-close-button:hover { color: var(--texte); }
+
+    .popup h3 { margin: 0 24px 4px 0; font-size: 15px; font-weight: 700; }
+    .popup .meta { margin: 0; color: var(--texte-2); }
+    .popup .total {
+      display: flex; align-items: center; gap: 6px; margin: 12px 0 6px;
+    }
+    .popup .total .montant { margin-left: auto; }
+    .popup ul {
+      margin: 0; padding: 0; list-style: none;
+      max-height: 220px; overflow-y: auto;   /* défile si beaucoup de condamnations */
+      border-top: 1px solid var(--bordure);
+    }
+    .popup li { padding: 8px 0; border-bottom: 1px solid var(--bordure); }
+    .popup li:last-child { border-bottom: 0; }
+    .popup li .entete { display: flex; justify-content: space-between; }
+    .popup .partager {
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+      width: 100%; height: 34px; margin-top: 8px; padding: 0;
+      background: var(--surface); border: 0; border-radius: 7px; cursor: pointer;
+    }
+    .popup .partager:hover { background: var(--actif); }
+    .popup li .desc { margin-top: 2px; color: var(--texte-2); font-size: 13px; }
+
+    /* --- Contrôles Leaflet (zoom, attribution) ---------------------------- */
+    .leaflet-touch .leaflet-bar, .leaflet-bar {
+      border: 1px solid var(--bordure); border-radius: var(--rayon);
+      box-shadow: none; overflow: hidden;
+    }
+    .leaflet-bar a, .leaflet-bar a:hover {
+      background: var(--panneau); color: var(--texte-2); border-bottom-color: var(--bordure);
+    }
+    .leaflet-bar a:hover { color: var(--texte); }
+    /* Zoom au maximum ou au minimum : bouton éteint, pas blanc (défaut de Leaflet) */
+    .leaflet-bar a.leaflet-disabled, .leaflet-bar a.leaflet-disabled:hover {
+      background: var(--panneau); color: var(--texte-2); opacity: 0.5;
+    }
+    .leaflet-container .leaflet-control-attribution {
+      background: var(--panneau); color: var(--texte-2);
+      border-top-left-radius: 6px; font-size: 14px;
+    }
+    .leaflet-control-attribution a { color: var(--texte-2); text-decoration: underline; }
+
+    /* Sur grand écran, #filtres ne change rien : ses pastilles suivent la recherche */
+    #filtres { display: contents; }
+    #bouton-info { display: none; } /* téléphone seulement */
+
+    /* --- Grappes : la couleur de fond est mise par iconePourGrappe() ------- */
+    .zone-grappe { display: grid; place-items: center; } /* zone cliquable de 44px */
+    .grappe {
+      display: grid; place-items: center; box-sizing: border-box;
+      border: 1px solid #000; border-radius: 50%;
+      color: #000; font: 700 14px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums;
+    }
+
+    /* --- Téléphone (moins de 640px) : zones cliquables d'au moins 44px ----- */
+    @media (max-width: 639.98px) {
+      /* Barre : titre + recherche, puis une rangée de pastilles qui défile */
+      #barre { left: 10px; right: 10px; width: auto; max-width: none; transform: none; }
+      /* « static » : la liste se place alors par rapport à la barre, sur toute sa largeur */
+      .recherche { position: static; flex-basis: 120px; min-width: 0; }
+      #resultats { top: 56px; left: -1px; right: -1px; width: auto; }
+      .champ input { height: 44px; font-size: 16px; } /* sous 16px, iOS zoome quand on écrit */
+      #filtres {
+        display: flex; flex: 0 0 100%; min-width: 0; gap: 8px;
+        overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+        border-radius: 7px;
+      }
+      #filtres::-webkit-scrollbar { display: none; }
+      #filtres > * { flex: none; }
+      #autour-de-moi, #bouton-classement { order: -1; } /* visibles sans défiler */
+      .segments { padding: 0 2px; }
+      .segments label { padding: 2px 0; }
+      .segments span { padding: 0 11px; line-height: 40px; }
+      .bouton-icone { width: 44px; height: 44px; }
+
+      /* Bas de l'écran : attribution (44px), puis la légende sur une ligne */
+      #info {
+        left: 10px; right: 10px; bottom: 46px; max-width: none; padding: 0 0 0 12px;
+        display: grid; grid-template-columns: 1fr 44px; align-items: center;
+      }
+      #legende { flex-wrap: nowrap; gap: 12px; margin: 0; }
+      /* Avec « pâle : fermé », les nombres ne tiennent plus sur une ligne */
+      #legende:has(#legende-fermes:not([hidden])) b { display: none; }
+      #bouton-info { display: grid; background: none; }
+      #bouton-info[aria-expanded="true"] { color: var(--texte); }
+      #details-info a { display: inline-block; padding: 12px 0; } /* 44px de haut */
+      #details-info { display: none; }
+      #details-info.ouvert {
+        display: block; order: -1; grid-column: 1 / -1; /* s'ouvre vers le haut */
+        padding: 10px 12px 6px 0;
+      }
+
+      #bouton-classement { width: auto; }
+      /* Classement : feuille qui monte du bas */
+      #classement {
+        left: 0; right: 0; top: auto; bottom: 0; width: auto;
+        max-height: min(70vh, calc(100vh - var(--hauteur-barre, 110px) - 30px));
+        padding-bottom: env(safe-area-inset-bottom);
+        border-width: 1px 0 0; border-radius: var(--rayon) var(--rayon) 0 0;
+        transform: translateY(100%);
+      }
+
+      /* Popup presque aussi large que l'écran (l'emporte sur la largeur de Leaflet) */
+      .leaflet-popup-content { width: calc(100vw - 54px) !important; }
+      .leaflet-container a.leaflet-popup-close-button {
+        top: 0; right: 0; width: 44px; height: 44px; line-height: 44px;
+      }
+      .popup h3 { margin-right: 32px; }
+      .popup ul { max-height: min(160px, 24vh); } /* laisse la place au bouton Partager */
+      .popup .partager { height: 44px; }
+
+      .leaflet-touch .leaflet-bar a, .leaflet-bar a { width: 44px; height: 44px; line-height: 44px; }
+      .leaflet-bottom .leaflet-control-zoom { margin-bottom: 56px; } /* au-dessus de la légende */
+      #carte:has(.leaflet-popup) .leaflet-control-zoom { visibility: hidden; } /* sinon il couvre le popup */
+      .leaflet-container .leaflet-control-attribution { line-height: 44px; white-space: nowrap; }
+      .leaflet-control-attribution a { display: inline-block; }
+    }
+    /* Très petit écran : sans le mot « Leaflet » (facultatif), l'attribution tient sur une ligne */
+    @media (max-width: 360px) {
+      .leaflet-control-attribution > a:first-child,
+      .leaflet-control-attribution > span[aria-hidden] { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div id="carte"></div>
+
+  <!-- Barre du haut : titre, recherche + compteur, filtres, position -->
+  <div id="barre" class="panneau">
+    <h1>Je mange-tu là?</h1>
+
+    <div class="recherche">
+    <div class="champ">
+      <input id="champ-recherche" type="search" autocomplete="off" role="combobox"
+             aria-expanded="false" aria-controls="resultats" aria-autocomplete="list"
+             placeholder="Nom ou adresse" aria-label="Rechercher un nom ou une adresse"
+             data-t-placeholder="recherche" data-t-aria-label="rechercheAide">
+      <span id="compteur" title="Établissements affichés" data-t-title="compteur"></span>
+    </div>
+    <ul id="resultats" role="listbox" aria-label="Résultats" data-t-aria-label="resultats" hidden></ul>
+    </div>
+
+    <!-- Regroupées pour défiler ensemble sur téléphone -->
+    <div id="filtres">
+    <div class="segments" role="radiogroup" aria-label="Statut" data-t-aria-label="statut" id="filtre-statut">
+      <label><input type="radio" name="statut" id="ouverts-seulement" checked><span data-t="ouverts">Ouverts</span></label>
+      <label><input type="radio" name="statut"><span data-t="tous">Tous</span></label>
+    </div>
+
+    <!-- value = nombre de mois avant la condamnation la plus récente (0 = tout) -->
+    <div class="segments" role="radiogroup" aria-label="Période" data-t-aria-label="periode" id="filtre-periode">
+      <label><input type="radio" name="periode" value="12"><span data-t="an1">1 an</span></label>
+      <label><input type="radio" name="periode" value="24"><span data-t="an2">2 ans</span></label>
+      <label><input type="radio" name="periode" value="60" checked><span data-t="an5">5 ans</span></label>
+      <label><input type="radio" name="periode" value="0"><span data-t="tout">Tout</span></label>
+    </div>
+
+    <button id="autour-de-moi" class="bouton-icone" type="button" title="Autour de moi" aria-label="Autour de moi"
+            data-t-title="autourDeMoi" data-t-aria-label="autourDeMoi">
+      <!-- Icône de visée -->
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+        <circle cx="8" cy="8" r="5"/><circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none"/>
+        <path d="M8 0.5v2.5M8 13v2.5M0.5 8h2.5M13 8h2.5"/>
+      </svg>
+    </button>
+
+    <button id="bouton-classement" class="bouton-icone" type="button" aria-expanded="false" aria-controls="classement"
+            title="Pires établissements" data-t-title="classement">Top 10</button>
+
+    <div class="segments" role="radiogroup" aria-label="Langue" data-t-aria-label="langue" id="choix-langue">
+      <label title="Français"><input type="radio" name="langue" value="fr" aria-label="Français" checked><span>FR</span></label>
+      <label title="English"><input type="radio" name="langue" value="en" aria-label="English"><span>EN</span></label>
+      <label title="Español"><input type="radio" name="langue" value="es" aria-label="Español"><span>ES</span></label>
+    </div>
+
+    </div>
+
+    <p id="message" role="status" hidden></p>
+  </div>
+
+  <!-- Panneau info : légende avec nombres + mise en garde + date des données -->
+  <div id="info" class="panneau">
+    <div id="legende" role="group" aria-label="Condamnations dans la période" data-t-aria-label="legende">
+      <span><i class="point" style="background:#fdd835"></i>1 <b id="n-1"></b></span>
+      <span><i class="point" style="background:#fb8c00"></i>2–4 <b id="n-2"></b></span>
+      <span><i class="point" style="background:#d32f2f"></i>5+ <b id="n-5"></b></span>
+      <span id="legende-fermes" hidden><i class="point" style="background:#737373;opacity:.5"></i><span data-t="pale">pâle : fermé</span></span>
+    </div>
+    <!-- Téléphone seulement : déplie la mise en garde -->
+    <button id="bouton-info" class="bouton-icone" type="button" aria-expanded="false" aria-controls="details-info"
+            title="À propos des données" aria-label="À propos des données" data-t-title="aPropos" data-t-aria-label="aPropos">
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+        <circle cx="10" cy="10" r="8"/><path d="M10 9v5M10 5.8v1.4"/>
+      </svg>
+    </button>
+    <div id="details-info">
+    <p data-t-html="avertissement">Seulement les établissements <strong>condamnés</strong> en vertu de la Loi sur
+       les produits alimentaires. Ce n'est pas une note de salubrité&nbsp;: un
+       établissement absent n'est pas forcément sans reproche.</p>
+    <p id="note-traduction" hidden></p>
+    <p id="mise-a-jour"></p>
+    <!-- Crédit exigé par la licence des données -->
+    <p data-t-html="source">Source&nbsp;: <a href='https://donnees.montreal.ca/dataset/inspection-aliments-contrevenants' target='_blank' rel='noopener'>Ville de Montréal</a> (<a href='https://creativecommons.org/licenses/by/4.0/deed.fr' target='_blank' rel='noopener'>CC BY 4.0</a>), données adaptées</p>
+    </div>
+  </div>
+
+  <!-- Classement : panneau à droite, ou feuille en bas sur téléphone -->
+  <aside id="classement" class="panneau" aria-labelledby="titre-classement">
+    <header>
+      <div>
+        <h2 id="titre-classement" data-t="classement">Pires établissements</h2>
+        <p id="critere-classement"></p>
+      </div>
+      <button id="fermer-classement" class="bouton-icone" type="button" aria-label="Fermer" data-t-aria-label="fermer">✕</button>
+    </header>
+    <ol id="liste-classement"></ol>
+  </aside>
+
+  <!-- Affiché seulement si la clé CARTO est absente (voir plus bas) -->
+  <div id="cle-manquante" class="panneau" hidden>
+    <h2 data-t="cleTitre">Fond de carte indisponible</h2>
+    <p data-t-html="cleTexte">La clé CARTO est introuvable. Copiez <code>config.example.js</code> en
+       <code>config.js</code> et inscrivez-y votre clé, puis rechargez la page.</p>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.js"></script>
+  <!-- Clé CARTO (fichier local ignoré par git) : définit CARTO_KEY -->
+  <script src="config.js"></script>
+  <!-- Données générées par preparer_donnees.py : définit DESCRIPTIONS et RESTOS -->
+  <script src="restos.js"></script>
+  <!-- Textes français, anglais et espagnol : définit TEXTES et TRADUCTIONS -->
+  <script src="langues.js"></script>
+
+  <script>
+    // --- Outils ------------------------------------------------------------
+
+    // Échappe le texte avant de l'injecter dans du HTML
+    function echapper(texte) {
+      return String(texte)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    // --- Langue ------------------------------------------------------------
+
+    let langue = "fr";                                    // changée par changerLangue()
+    let formatArgent, formatNombre, formatDateLongue, formatDateCourte; // suivent la langue
+
+    // Texte de l'interface dans la langue choisie
+    function t(cle) {
+      return TEXTES[langue][cle];
+    }
+
+    // Texte venant des données (statut, catégorie, infraction).
+    // Sans traduction connue, on garde le français d'origine.
+    function traduire(texte) {
+      return TRADUCTIONS[texte]?.[langue] ?? texte;
+    }
+
+    function preparerFormats() {
+      const locale = t("locale");
+      // « 2 000 $ » en français, « $2,000 » en anglais et en espagnol
+      formatArgent = new Intl.NumberFormat(locale, {
+        style: "currency", currency: "CAD", currencyDisplay: "narrowSymbol", maximumFractionDigits: 0
+      });
+      formatNombre = new Intl.NumberFormat(locale);
+      formatDateLongue = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" });
+      formatDateCourte = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" });
+    }
+
+    // « 2025-09-25 » → « 25 sept. 2025 »
+    function dateLisible(date) {
+      return formatDateCourte.format(new Date(date + "T00:00:00Z"));
+    }
+    preparerFormats();
+
+    // --- Carte -------------------------------------------------------------
+
+    // Zoom en bas à droite pour libérer le haut de l'écran pour la barre
+    const carte = L.map("carte", {
+      zoomControl: false,
+      maxZoom: 20,              // fixé ici aussi : markercluster l'exige même sans fond de carte
+      zoomSnap: 0.1,            // niveaux de zoom fractionnaires (12,3, 12,4…)
+      zoomDelta: 0.5,           // boutons +/−, clavier et double-clic : demi-niveau
+      zoomAnimation: true,
+      markerZoomAnimation: true,
+      scrollWheelZoom: false    // molette et trackpad : gérés plus bas (« Zoom fluide »)
+    }).setView([45.5089, -73.5617], 12); // centre de Montréal
+    L.control.zoom({ position: "bottomright" }).addTo(carte); // infobulles : voir changerLangue()
+    // Préfixe Leaflet en texte simple (sans le petit drapeau en couleur)
+    carte.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
+
+    // Fond de carte CARTO Dark Matter. La clé vient de config.js : si le fichier
+    // manque, est vide ou contient encore l'exemple, on affiche un message.
+    const cleCarto = typeof CARTO_KEY === "string" ? CARTO_KEY.trim() : "";
+
+    if (cleCarto && cleCarto !== "ta-cle-ici") {
+      L.tileLayer(
+        "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png?key=" + encodeURIComponent(cleCarto),
+        {
+          subdomains: "abcd",
+          maxNativeZoom: 18,   // CARTO n'a pas de tuiles au-delà (403) : Leaflet agrandit celles du niveau 18
+          maxZoom: 20,         // on peut quand même zoomer jusqu'à 20 (comme la carte)
+          attribution:
+            '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, ' +
+            '&copy; <a href="https://carto.com/attributions">CARTO</a>'
+        }
+      ).addTo(carte);
+    } else {
+      document.getElementById("cle-manquante").hidden = false;
+    }
+
+    // --- Contenu du popup --------------------------------------------------
+
+    // Date de référence : la condamnation la plus récente des données (pas aujourd'hui),
+    // pour que les périodes aient du sens même si restos.js date un peu.
+    // On se fie à la date de l'infraction, celle affichée dans le popup.
+    // Les dates ISO (AAAA-MM-JJ) se comparent correctement comme du texte.
+    let dateReference = "";
+    for (const resto of RESTOS) {
+      for (const c of resto.condamnations) {
+        if (c.date > dateReference) dateReference = c.date;
+      }
+    }
+
+    // Date ISO située « mois » mois avant la date de référence
+    function reculerDeMois(dateIso, mois) {
+      const [a, m, j] = dateIso.split("-").map(Number);
+      return new Date(Date.UTC(a, m - 1 - mois, j)).toISOString().slice(0, 10);
+    }
+
+    // Période choisie (mise à jour par filtrer()) : début ISO, "" = tout l'historique
+    let debutPeriode = "";
+    let moisPeriode = 0;
+
+    // Condamnations de l'établissement comprises dans la période choisie
+    function condamnationsRetenues(resto) {
+      return resto.condamnations.filter(c => c.date >= debutPeriode);
+    }
+
+    function contenuPopup(resto) {
+      const retenues = condamnationsRetenues(resto);
+      const total = retenues.reduce((somme, c) => somme + c.montant, 0);
+      const n = retenues.length;
+      // Si des condamnations plus anciennes sont cachées, on le précise
+      const periode = n < resto.condamnations.length ? ` · ${t("libellesPeriode")[moisPeriode]}` : "";
+
+      const lignes = retenues.map(c => `
+        <li>
+          <div class="entete"><span>${echapper(dateLisible(c.date))}</span><span>${echapper(formatArgent.format(c.montant))}</span></div>
+          <div class="desc">${echapper(traduire(DESCRIPTIONS[c.desc] ?? ""))}</div>
+        </li>`).join("");
+
+      return `
+        <div class="popup">
+          <h3>${echapper(resto.nom)}</h3>
+          <p class="meta">${echapper(traduire(resto.categorie))} · ${echapper(traduire(resto.statut))}</p>
+          <p class="meta">${echapper(resto.adresse)}</p>
+          <p class="total">
+            <i class="point" style="background:${couleurPour(n)}"></i>
+            <span>${n} ${echapper(t(n > 1 ? "condamnations" : "condamnation"))}${echapper(periode)}</span>
+            <strong class="montant">${echapper(formatArgent.format(total))}</strong>
+          </p>
+          <ul>${lignes}</ul>
+          <button class="partager" type="button">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <path d="M8 10V1.5M4.8 4.5L8 1.3l3.2 3.2M3 8v6h10V8"/>
+            </svg>
+            <span aria-live="polite">${echapper(t("partager"))}</span>
+          </button>
+        </div>`;
+    }
+
+    // --- Points regroupés --------------------------------------------------
+
+    // Met en minuscules et enlève les accents : « CAFÉ » devient « cafe »
+    function normaliser(texte) {
+      return String(texte)
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")   // accents (signes diacritiques combinants)
+        .toLowerCase();
+    }
+
+    // Version « compacte » pour la recherche : sans accents, sans majuscules,
+    // sans espaces ni ponctuation. Le possessif « 's » est aussi retiré.
+    // Ex. « MC DONALD #8109 » → « mcdonald8109 », « MCDONALD'S » → « mcdonald »
+    function compacter(texte) {
+      return normaliser(texte)
+        .replace(/['’]s(?![a-z0-9])/g, "") // « mcdonald's » → « mcdonald »
+        .replace(/[^a-z0-9]/g, "");        // garde seulement lettres et chiffres
+    }
+
+    // Couleur selon le nombre de condamnations dans la période choisie
+    // (mêmes seuils et mêmes couleurs que la légende)
+    function couleurPour(nombre) {
+      if (nombre >= 5) return "#d32f2f"; // rouge : 5 et plus
+      if (nombre >= 2) return "#fb8c00"; // orange : 2 à 4
+      return "#fdd835";                  // jaune : 1
+    }
+
+    // showCoverageOnHover: false = pas de contour bleu au survol d'un groupe
+    // zoomToBoundsOnClick: false = le clic sur une grappe est géré plus bas
+    // Grappe : couleur du pire niveau qu'elle contient, même palette que les points.
+    // point.nombre (condamnations dans la période) est fixé par filtrer().
+    function iconePourGrappe(grappe) {
+      const pire = Math.max(...grappe.getAllChildMarkers().map(p => p.nombre));
+      const n = grappe.getChildCount();
+      const taille = n >= 1000 ? 44 : 34;
+      return L.divIcon({
+        html: `<div class="grappe" style="width:${taille}px;height:${taille}px;background:${couleurPour(pire)}">${n}</div>`,
+        className: "zone-grappe",
+        iconSize: [44, 44] // plus grand que le rond, pour le doigt
+      });
+    }
+
+    const groupe = L.markerClusterGroup({
+      iconCreateFunction: iconePourGrappe,
+      showCoverageOnHover: false,
+      zoomToBoundsOnClick: false
+    });
+    const entrees = []; // { resto, point, texte } pour chaque établissement
+
+    // Un popup ouvert déplace la carte pour rester sous la barre du haut
+    // (et, sur téléphone, au-dessus de la légende). Les tableaux sont modifiés sur place.
+    const petitEcran = window.matchMedia("(max-width: 639.98px)");
+    const margePopup = [10, 0];
+    const margePopupBas = [5, 5];
+    function ajusterMargesPopup() {
+      const hauteur = document.getElementById("barre").offsetHeight;
+      const classementOuvert = document.getElementById("classement").classList.contains("ouvert");
+      margePopup[1] = hauteur + 20;
+      margePopupBas[0] = classementOuvert && !petitEcran.matches ? 360 : 5; // à gauche du classement
+      margePopupBas[1] = petitEcran.matches ? 100 : 5;
+      document.documentElement.style.setProperty("--hauteur-barre", hauteur + "px"); // place le classement
+    }
+    ajusterMargesPopup();
+    window.addEventListener("resize", ajusterMargesPopup);
+    // La barre change aussi de hauteur quand un message s'affiche ou disparaît
+    new ResizeObserver(ajusterMargesPopup).observe(document.getElementById("barre"));
+
+    for (const resto of RESTOS) {
+      // La couleur est fixée dans filtrer(), selon la période choisie.
+      // Les établissements fermés sont plus pâles.
+      const point = L.circleMarker([resto.lat, resto.lng], {
+        radius: 7,
+        weight: 1,
+        color: "#000",          // contour noir, discret sur le fond sombre
+        fillOpacity: resto.statut === "Ouvert" ? 0.95 : 0.4
+      });
+      // Le HTML du popup est construit seulement au clic
+      point.bindPopup(() => contenuPopup(resto), { maxWidth: 340, autoPanPaddingTopLeft: margePopup, autoPanPaddingBottomRight: margePopupBas });
+      // Texte de recherche préparé une seule fois. Le « | » sépare le nom de
+      // l'adresse pour qu'un mot ne soit pas trouvé à cheval entre les deux.
+      point.resto = resto; // pour retrouver le resto à partir de son popup
+      entrees.push({ resto, point, texte: compacter(resto.nom) + "|" + compacter(resto.adresse) });
+    }
+
+    carte.addLayer(groupe);
+
+    // --- Clic sur une grappe ------------------------------------------------
+    // markercluster calcule ses grappes par niveau entier et utilise le niveau
+    // arrondi de la carte (12,4 → 12; 12,5 → 13). Son zoom par défaut au clic
+    // peut tomber sur un zoom fractionnaire qui s'arrondit au MÊME niveau : la
+    // grappe ne s'ouvre alors pas. On vise donc toujours au moins un niveau de plus.
+    function ouvrirGrappe(e) {
+      const grappe = e.layer;
+      // Même test que la librairie : si la grappe ne se sépare jamais (points
+      // presque au même endroit), markercluster l'ouvre en étoile lui-même.
+      let bas = grappe;
+      while (bas._childClusters.length === 1) bas = bas._childClusters[0];
+      if (bas._zoom === groupe._maxZoom && bas._childCount === grappe._childCount) return;
+
+      const niveauActuel = Math.round(carte.getZoom());
+      const zoomCadre = carte.getBoundsZoom(grappe.getBounds()); // zoom qui montre tous ses points
+      const zoom = Math.min(carte.getMaxZoom(), Math.max(niveauActuel + 1, zoomCadre));
+      carte.setView(grappe.getBounds().getCenter(), zoom);
+    }
+    groupe.on("clusterclick", ouvrirGrappe);
+
+    // Téléphone : un point fait 14px, trop petit pour un doigt. Un toucher à côté
+    // ouvre le point le plus proche à moins de 22px (zone de 44px).
+    // Un toucher pile sur un point n'arrive pas ici : son popup arrête l'événement.
+    carte.on("click", e => {
+      if (!petitEcran.matches) return;
+      let proche = null, distanceMin = 22;
+      for (const { point } of entrees) {
+        if (!carte.hasLayer(point)) continue; // filtré, hors écran ou dans une grappe
+        const distance = e.containerPoint.distanceTo(carte.latLngToContainerPoint(point.getLatLng()));
+        if (distance <= distanceMin) { proche = point; distanceMin = distance; }
+      }
+      if (!proche) return;
+      // Grappe ouverte en étoile : sans ça, markercluster la refermerait avec le popup
+      carte.off("click", groupe._unspiderfyWrapper, groupe);
+      proche.openPopup();
+      if (groupe._spiderfied) carte.on("click", groupe._unspiderfyWrapper, groupe);
+    });
+
+    // Bouton (i) : déplie ou replie la mise en garde sur téléphone
+    const boutonInfo = document.getElementById("bouton-info");
+    boutonInfo.addEventListener("click", () => {
+      const ouvert = document.getElementById("details-info").classList.toggle("ouvert");
+      boutonInfo.setAttribute("aria-expanded", ouvert);
+    });
+    groupe.on("clusterkeypress", e => { if (e.originalEvent.key === "Enter") ouvrirGrappe(e); });
+
+    // --- Zoom fluide à la molette et au trackpad ----------------------------
+    // Le zoom molette de Leaflet avance par petits sauts animés de 250 ms et
+    // ignore ce qui arrive pendant chaque animation : avec des pas fins, une
+    // bonne partie du geste est perdue et le zoom saccade. On fait plutôt comme
+    // le zoom au pincement de Leaflet : zoom continu à chaque image, puis on
+    // « pose » le zoom sur un cran de zoomSnap (0,1) quand le geste s'arrête.
+    // (_moveStart, _move et _moveEnd sont internes à Leaflet 1.9.4, version fixée
+    // plus haut; ce sont eux qu'utilise son propre zoom au pincement.)
+    const PIXELS_PAR_NIVEAU = 300; // défilement pour 1 niveau de zoom : plus grand = plus lent
+                                   // (un cran de molette ≈ 100 px ≈ 1/3 de niveau)
+    const LISSAGE = 0.25;          // part de l'écart rattrapée à chaque image : plus petit = plus doux
+    const FIN_GESTE_MS = 120;      // délai sans molette avant de poser le zoom
+
+    let zoomVise = null;   // zoom à atteindre (null = pas de geste en cours)
+    let zoomAffiche;       // zoom continu affiché pendant le geste
+    let pointSouris;       // point de l'écran qui reste fixe pendant le zoom
+    let dernierEvenement = 0;
+    let imageDemandee = false;
+
+    // Centre à donner à la carte pour que « point » reste fixe en passant à « zoom »
+    function centreAutour(point, zoom) {
+      const demiTaille = carte.getSize().divideBy(2);
+      const decalage = point.subtract(demiTaille).multiplyBy(1 - 1 / carte.getZoomScale(zoom));
+      return carte.containerPointToLatLng(demiTaille.add(decalage));
+    }
+
+    function etapeZoom() {
+      imageDemandee = false;
+      const ecart = zoomVise - zoomAffiche;
+      zoomAffiche = Math.abs(ecart) < 0.002 ? zoomVise : zoomAffiche + ecart * LISSAGE;
+      // pinch: true = les tuiles gardent leur niveau pendant le geste (comme au pincement)
+      carte._move(centreAutour(pointSouris, zoomAffiche), zoomAffiche, { pinch: true, round: false });
+
+      if (zoomAffiche === zoomVise && Date.now() - dernierEvenement > FIN_GESTE_MS) {
+        // Fin du geste : zoom arrondi au cran de 0,1, tuiles et grappes recalculées
+        const zoomFinal = carte._limitZoom(zoomAffiche);
+        carte._move(centreAutour(pointSouris, zoomFinal), zoomFinal);
+        carte._moveEnd(true); // déclenche zoomend : markercluster regroupe à ce moment
+        zoomVise = null;
+      } else {
+        imageDemandee = true;
+        requestAnimationFrame(etapeZoom);
+      }
+    }
+
+    carte.getContainer().addEventListener("wheel", e => {
+      e.preventDefault(); // la page ne défile pas
+      if (carte._animatingZoom) return; // une animation (bouton, clic) est en cours
+
+      if (zoomVise === null) {           // début du geste
+        carte._stop();                   // arrête un glissement en cours
+        zoomVise = zoomAffiche = carte.getZoom();
+        carte._moveStart(true, false);   // déclenche zoomstart et movestart
+      }
+      pointSouris = carte.mouseEventToContainerPoint(e);
+      if (e.ctrlKey) {
+        // Pincement au trackpad (le navigateur l'envoie comme une molette + Ctrl) :
+        // même échelle que le zoom de page du navigateur, 1 niveau = facteur 2
+        zoomVise += -e.deltaY / (100 * Math.LN2);
+      } else {
+        // Molette ou défilement à deux doigts, en pixels (Firefox compte parfois en
+        // lignes : environ 33 px par ligne, pour qu'un cran fasse ~100 px partout)
+        const pixels = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 800 : e.deltaY;
+        zoomVise += -pixels / PIXELS_PAR_NIVEAU;
+      }
+      zoomVise = Math.max(carte.getMinZoom(), Math.min(carte.getMaxZoom(), zoomVise));
+      dernierEvenement = Date.now();
+
+      if (!imageDemandee) {
+        imageDemandee = true;
+        requestAnimationFrame(etapeZoom);
+      }
+    }, { passive: false });
+
+    // --- Recherche et filtres ----------------------------------------------
+
+    const champ = document.getElementById("champ-recherche");
+    const compteur = document.getElementById("compteur");
+    const caseOuverts = document.getElementById("ouverts-seulement"); // pastille « Ouverts »
+    const filtreStatut = document.getElementById("filtre-statut");
+    const filtrePeriode = document.getElementById("filtre-periode");
+    // Nombre d'établissements par niveau, affiché dans la légende
+    const nombresLegende = {
+      1: document.getElementById("n-1"),
+      2: document.getElementById("n-2"),
+      5: document.getElementById("n-5")
+    };
+    let entreesClassables = []; // entrées qui passent statut et période, peu importe la recherche
+    let entreesVisibles = []; // entrées qui passent les filtres, pour la liste de résultats
+    const legendeFermes = document.getElementById("legende-fermes");
+
+    // Derniers nombres calculés par filtrer(), réaffichés quand la langue change
+    let nombreVisibles = 0;
+    let parNiveau = { 1: 0, 2: 0, 5: 0 };
+
+    // Compteur dans le champ et nombres de la légende
+    function afficherNombres() {
+      compteur.textContent = formatNombre.format(nombreVisibles);
+      for (const niveau in nombresLegende) {
+        nombresLegende[niveau].textContent = formatNombre.format(parNiveau[niveau]);
+      }
+    }
+
+    // Garde un point seulement s'il passe les trois filtres :
+    // 1. recherche : le nom ou l'adresse contient tous les mots tapés.
+    //    Chaque mot est compacté comme les noms : « mc donald » cherche « mc » et
+    //    « donald » dans « mcdonald », donc ça trouve aussi « MCDONALD'S ».
+    // 2. « Ouverts » : statut « Ouvert ».
+    // 3. Période : au moins une condamnation dans la période choisie.
+    function filtrer() {
+      const mots = champ.value.split(/\s+/).map(compacter).filter(Boolean);
+      const ouvertsSeulement = caseOuverts.checked;
+      const choixPeriode = filtrePeriode.querySelector("input:checked");
+      moisPeriode = Number(choixPeriode.value);
+      debutPeriode = moisPeriode > 0 ? reculerDeMois(dateReference, moisPeriode) : "";
+
+      entreesVisibles = [];
+      entreesClassables = [];
+      parNiveau = { 1: 0, 2: 0, 5: 0 }; // pour la légende
+      for (const e of entrees) {
+        if (ouvertsSeulement && e.resto.statut !== "Ouvert") continue;
+        const nombre = condamnationsRetenues(e.resto).length;
+        if (nombre === 0) continue;
+        entreesClassables.push(e);
+        if (!mots.every(m => e.texte.includes(m))) continue;
+        // Recolore le point selon le nombre de condamnations dans la période
+        e.point.nombre = nombre; // lu par iconePourGrappe()
+        e.point.setStyle({ fillColor: couleurPour(nombre) });
+        entreesVisibles.push(e);
+        parNiveau[nombre >= 5 ? 5 : nombre >= 2 ? 2 : 1]++;
+      }
+
+      groupe.clearLayers();
+      groupe.addLayers(entreesVisibles.map(e => e.point));
+
+      nombreVisibles = entreesVisibles.length;
+      afficherNombres();
+      legendeFermes.hidden = ouvertsSeulement; // la mention « pâle : fermé » n'a de sens qu'avec « Tous »
+      afficherClassement();
+    }
+
+    // Petit délai pour ne pas refiltrer à chaque touche quand on tape vite
+    let minuterie = null;
+    champ.addEventListener("input", () => {
+      clearTimeout(minuterie);
+      minuterie = setTimeout(rechercher, 150);
+    });
+
+    // --- Liste de résultats --------------------------------------------------
+
+    const MAX_RESULTATS = 8;
+    const ZOOM_RESTO = 17;
+    const zoneRecherche = document.querySelector(".recherche");
+    const liste = document.getElementById("resultats");
+    let resultats = []; // entrées affichées dans la liste
+    let actif = -1;     // ligne choisie au clavier (-1 = aucune)
+
+    function rechercher() {
+      clearTimeout(minuterie);
+      minuterie = null;
+      filtrer();
+      ouvrirListe();
+    }
+
+    // « 625 Rue X, Local 3, Montréal, Québec » → « 625 Rue X, Montréal »
+    // (la Ville écrit le nom de l'arrondissement seulement pour certains secteurs)
+    function adresseCourte(adresse) {
+      const parties = adresse.split(",").map(p => p.trim());
+      return parties.length < 3 ? adresse : parties[0] + ", " + parties.at(-2);
+    }
+
+    // « Verdun », « St-Laurent »… ou « Montréal » quand la Ville ne précise pas
+    function arrondissement(adresse) {
+      return adresse.split(",").at(-2)?.trim() ?? "";
+    }
+
+    function ouvrirListe() {
+      if (compacter(champ.value).length < 2) return fermerListe();
+      // Le pire en premier; à égalité, ordre alphabétique
+      resultats = [...entreesVisibles]
+        .sort((a, b) => b.point.nombre - a.point.nombre || a.resto.nom.localeCompare(b.resto.nom, "fr"))
+        .slice(0, MAX_RESULTATS);
+      liste.innerHTML = resultats.map(({ resto, point: { nombre } }, i) => `
+        <li id="resultat-${i}" role="option" aria-selected="false">
+          <i class="point" style="background:${couleurPour(nombre)}"></i>
+          <div class="textes">
+            <span>${echapper(resto.nom)}</span>
+            <span class="adresse">${echapper(adresseCourte(resto.adresse))}</span>
+          </div>
+          <strong title="${nombre} ${echapper(t(nombre > 1 ? "condamnations" : "condamnation"))}">${nombre}</strong>
+        </li>`).join("")
+        || `<li class="vide" role="option" aria-disabled="true">${echapper(t("aucunResultat"))}</li>`;
+      liste.hidden = false;
+      liste.scrollTop = 0;
+      champ.setAttribute("aria-expanded", "true");
+      activer(-1);
+      limiterHauteurListe();
+    }
+
+    function fermerListe() {
+      liste.hidden = true;
+      champ.setAttribute("aria-expanded", "false");
+      activer(-1);
+    }
+
+    // Surligne une ligne (flèches du clavier)
+    function activer(i) {
+      actif = i;
+      liste.querySelectorAll("li:not(.vide)").forEach((ligne, j) => {
+        ligne.classList.toggle("actif", j === i);
+        ligne.setAttribute("aria-selected", j === i);
+        if (j === i) ligne.scrollIntoView({ block: "nearest" });
+      });
+      if (i >= 0) champ.setAttribute("aria-activedescendant", "resultat-" + i);
+      else champ.removeAttribute("aria-activedescendant");
+    }
+
+    // La liste s'arrête au bas de l'écran, ou au-dessus du clavier du téléphone
+    function limiterHauteurListe() {
+      if (liste.hidden) return;
+      const bas = window.visualViewport ? visualViewport.offsetTop + visualViewport.height : innerHeight;
+      liste.style.maxHeight = Math.max(100, bas - liste.getBoundingClientRect().top - 10) + "px";
+    }
+    (window.visualViewport ?? window).addEventListener("resize", limiterHauteurListe);
+
+    function choisirResultat(entree) {
+      fermerListe();
+      champ.blur(); // range le clavier du téléphone
+      allerAuResto(entree);
+    }
+
+    // Zoome sur un resto affiché par les filtres et ouvre son popup
+    function allerAuResto({ resto, point }) {
+      carte.closePopup();
+      carte.setView([resto.lat, resto.lng], ZOOM_RESTO, { animate: false });
+      // Si le resto est encore dans une grappe, markercluster zoome plus ou l'ouvre en étoile
+      const montrer = () => groupe.zoomToShowLayer(point, () => point.openPopup());
+      // Pendant l'animation des grappes, zoomToShowLayer n'appellerait jamais la suite
+      if (groupe._inZoomAnimation) groupe.once("animationend", montrer);
+      else montrer();
+    }
+
+    champ.addEventListener("keydown", e => {
+      if (e.isComposing) return; // saisie d'un accent en cours
+      if (e.key === "Escape" && !liste.hidden) {
+        e.preventDefault(); // sinon le navigateur vide aussi le champ
+        fermerListe();
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (liste.hidden) return ouvrirListe();
+        const n = resultats.length;
+        if (!n) return;
+        const pas = e.key === "ArrowDown" ? 1 : -1;
+        activer(actif < 0 ? (pas > 0 ? 0 : n - 1) : (actif + pas + n) % n);
+      } else if (e.key === "Enter") {
+        if (minuterie) rechercher(); // tapé très vite : la liste n'était pas encore à jour
+        if (!liste.hidden && resultats.length) choisirResultat(resultats[Math.max(actif, 0)]);
+      }
+    });
+
+    liste.addEventListener("mousedown", e => e.preventDefault()); // le champ garde le focus
+    liste.addEventListener("click", e => {
+      const ligne = e.target.closest("li:not(.vide)");
+      if (ligne) choisirResultat(resultats[[...liste.children].indexOf(ligne)]);
+    });
+
+    // Rouvre la liste en revenant au champ, la ferme en cliquant ou en allant ailleurs
+    champ.addEventListener("click", () => { if (liste.hidden) ouvrirListe(); });
+    document.addEventListener("pointerdown", e => {
+      if (!liste.hidden && !zoneRecherche.contains(e.target)) fermerListe();
+    });
+    zoneRecherche.addEventListener("focusout", e => {
+      if (e.relatedTarget && !zoneRecherche.contains(e.relatedTarget)) fermerListe();
+    });
+
+    // Les pastilles s'appliquent tout de suite
+    filtreStatut.addEventListener("change", filtrer);
+    filtrePeriode.addEventListener("change", filtrer);
+
+    // --- Classement « Pires établissements » ----------------------------------
+
+    const TAILLE_CLASSEMENT = 10;
+    const panneauClassement = document.getElementById("classement");
+    const boutonClassement = document.getElementById("bouton-classement");
+    const listeClassement = document.getElementById("liste-classement");
+    let classement = []; // { entree, total } dans l'ordre affiché
+
+    // Plus gros totaux d'amendes dans la période, selon Ouverts/Tous.
+    // Appelé par filtrer() et changerLangue(); ne fait rien si le panneau est fermé.
+    function afficherClassement() {
+      if (!panneauClassement.classList.contains("ouvert")) return;
+      classement = entreesClassables
+        .map(entree => ({
+          entree,
+          total: condamnationsRetenues(entree.resto).reduce((somme, c) => somme + c.montant, 0)
+        }))
+        // À égalité : plus de condamnations d'abord, puis ordre alphabétique
+        .sort((a, b) => b.total - a.total
+          || b.entree.point.nombre - a.entree.point.nombre
+          || a.entree.resto.nom.localeCompare(b.entree.resto.nom, "fr"))
+        .slice(0, TAILLE_CLASSEMENT);
+
+      document.getElementById("critere-classement").textContent =
+        t("critereClassement") + " · " + t("libellesPeriode")[moisPeriode];
+      listeClassement.innerHTML = classement.map(({ entree: { resto, point: { nombre } }, total }, i) => `
+        <li><button type="button">
+          <span class="rang">${i + 1}</span>
+          <span class="textes">
+            <span>${echapper(resto.nom)}</span>
+            <span class="detail">${echapper(arrondissement(resto.adresse))} · ${nombre} ${echapper(t(nombre > 1 ? "condamnations" : "condamnation"))}</span>
+          </span>
+          <strong>${echapper(formatArgent.format(total))}</strong>
+        </button></li>`).join("")
+        || `<li class="vide">${echapper(t("aucunResultat"))}</li>`;
+    }
+
+    function basculerClassement(ouvrir) {
+      panneauClassement.classList.toggle("ouvert", ouvrir);
+      boutonClassement.setAttribute("aria-expanded", ouvrir);
+      ajusterMargesPopup();
+      afficherClassement();
+      if (ouvrir) listeClassement.scrollTop = 0;
+    }
+
+    boutonClassement.addEventListener("click", () =>
+      basculerClassement(!panneauClassement.classList.contains("ouvert")));
+    document.getElementById("fermer-classement").addEventListener("click", () => {
+      basculerClassement(false);
+      boutonClassement.focus();
+    });
+    document.addEventListener("keydown", e => {
+      if (e.key !== "Escape" || e.defaultPrevented || !panneauClassement.classList.contains("ouvert")) return;
+      const focusDedans = panneauClassement.contains(document.activeElement);
+      basculerClassement(false);
+      if (focusDedans) boutonClassement.focus();
+    });
+    // Téléphone : toucher la carte ou la recherche range la feuille
+    function rangerFeuille() {
+      if (petitEcran.matches && panneauClassement.classList.contains("ouvert")) basculerClassement(false);
+    }
+    carte.getContainer().addEventListener("pointerdown", rangerFeuille);
+    champ.addEventListener("focus", rangerFeuille);
+
+    // Même effet qu'un résultat de recherche
+    listeClassement.addEventListener("click", e => {
+      const ligne = e.target.closest("button")?.closest("li");
+      if (!ligne) return;
+      const { entree } = classement[[...listeClassement.children].indexOf(ligne)];
+      // Pas assez de place pour le popup et le panneau côte à côte
+      if (window.innerWidth < 800) basculerClassement(false);
+      ajusterFiltresPour(entree); // vide la recherche si elle cache ce resto
+      allerAuResto(entree);
+    });
+
+    // --- Autour de moi -----------------------------------------------------
+
+    const boutonPosition = document.getElementById("autour-de-moi");
+    const zoneMessage = document.getElementById("message");
+    const RAYON_METRES = 500;
+    let marqueurPosition = null; // point blanc + cercle de 500 m
+    let minuterieMessage;
+
+    // Affiche un message pendant quelques secondes
+    function afficherMessage(texte) {
+      zoneMessage.textContent = texte;
+      zoneMessage.hidden = false;
+      clearTimeout(minuterieMessage);
+      minuterieMessage = setTimeout(() => { zoneMessage.hidden = true; }, 10000);
+    }
+
+    function positionTrouvee(position) {
+      const ici = L.latLng(position.coords.latitude, position.coords.longitude);
+
+      // Remplace l'ancien marqueur s'il y en a un. Point blanc cerclé de noir :
+      // seul élément blanc de la carte, il se distingue des données en couleur.
+      // Il est hors du regroupement pour rester toujours visible.
+      if (marqueurPosition) marqueurPosition.remove();
+      marqueurPosition = L.layerGroup([
+        L.circle(ici, {
+          radius: RAYON_METRES, color: "#737373", weight: 1,
+          dashArray: "4 6", fill: false, interactive: false
+        }),
+        L.circleMarker(ici, {
+          radius: 7, weight: 3, color: "#0d0d0d", fillColor: "#e5e5e5", fillOpacity: 1
+        }).bindPopup(() => echapper(t("ici")))
+      ]).addTo(carte);
+
+      // Cadre la carte sur un carré de 1 km de côté centré sur la position
+      carte.fitBounds(ici.toBounds(RAYON_METRES * 2));
+      zoneMessage.hidden = true;
+    }
+
+    function positionEchouee(erreur) {
+      const messages = { 1: "geoRefusee", 2: "geoIntrouvable", 3: "geoDelai" };
+      afficherMessage(t(messages[erreur.code] ?? "geoErreur"));
+    }
+
+    boutonPosition.addEventListener("click", () => {
+      if (!("geolocation" in navigator)) {
+        afficherMessage(t("geoAbsente"));
+        return;
+      }
+      // Pendant la recherche : bouton désactivé et icône qui pulse
+      boutonPosition.disabled = true;
+      boutonPosition.classList.add("en-cours");
+      const remettreBouton = () => {
+        boutonPosition.disabled = false;
+        boutonPosition.classList.remove("en-cours");
+      };
+      navigator.geolocation.getCurrentPosition(
+        p => { remettreBouton(); positionTrouvee(p); },
+        e => { remettreBouton(); positionEchouee(e); },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
+      );
+    });
+
+    // --- Changement de langue -----------------------------------------------
+
+    const choixLangue = document.getElementById("choix-langue");
+    const noteTraduction = document.getElementById("note-traduction");
+
+    // Popup ouvert, à retraduire si la langue change
+    let popupOuvert = null;
+    carte.on("popupopen", e => {
+      popupOuvert = e.popup;
+      traduireFermeturePopup();
+      const resto = popupOuvert._source?.resto; // absent pour « Vous êtes ici »
+      if (!resto) return;
+      history.replaceState(null, "", lienResto(resto));
+      popupOuvert.getElement().onclick = clic => {
+        const bouton = clic.target.closest(".partager");
+        if (bouton) partager(resto, bouton);
+      };
+    });
+    carte.on("popupclose", () => {
+      popupOuvert = null;
+      history.replaceState(null, "", location.pathname + location.search); // retire le hash
+    });
+
+    function traduireFermeturePopup() {
+      popupOuvert.getElement().querySelector(".leaflet-popup-close-button").setAttribute("aria-label", t("fermer"));
+    }
+
+    // Traduit toute la page. Dans le HTML, data-t="cle" traduit le texte d'un
+    // élément, data-t-html son HTML (textes de langues.js seulement, jamais les
+    // données) et data-t-title, data-t-placeholder, data-t-aria-label ses attributs.
+    function changerLangue(nouvelle) {
+      langue = nouvelle;
+      document.documentElement.lang = t("locale");
+      preparerFormats();
+
+      for (const el of document.querySelectorAll("[data-t]")) el.textContent = t(el.dataset.t);
+      for (const el of document.querySelectorAll("[data-t-html]")) el.innerHTML = t(el.dataset.tHtml);
+      for (const attribut of ["title", "placeholder", "aria-label"]) {
+        for (const el of document.querySelectorAll(`[data-t-${attribut}]`)) {
+          el.setAttribute(attribut, t(el.getAttribute("data-t-" + attribut)));
+        }
+      }
+      for (const [classe, cle] of [["in", "zoomAvant"], ["out", "zoomArriere"]]) {
+        const bouton = document.querySelector(".leaflet-control-zoom-" + classe);
+        bouton.title = t(cle);
+        bouton.setAttribute("aria-label", t(cle));
+      }
+
+      // « Données à jour au 11 mai 2026 » et, hors du français, la note sur les traductions
+      document.getElementById("mise-a-jour").textContent =
+        t("aJour").replace("{date}", formatDateLongue.format(new Date(dateReference + "T00:00:00Z")));
+      noteTraduction.textContent = t("traduction");
+      noteTraduction.hidden = !t("traduction");
+
+      zoneMessage.hidden = true; // un ancien message serait dans l'autre langue
+      afficherNombres();
+      afficherClassement();
+      if (popupOuvert) { popupOuvert.update(); traduireFermeturePopup(); }
+      choixLangue.querySelector(`input[value="${langue}"]`).checked = true;
+      ajusterMargesPopup(); // la barre peut changer de hauteur avec les textes
+    }
+
+    // Langue au démarrage : le dernier choix, sinon celle du navigateur, sinon le français.
+    // localStorage peut être bloqué (navigation privée, réglages) : l'app marche sans.
+    function langueInitiale() {
+      let memorisee = null;
+      try { memorisee = localStorage.getItem("langue"); } catch { /* rien de mémorisé */ }
+      const duNavigateur = (navigator.language || "").slice(0, 2).toLowerCase(); // « es-MX » → « es »
+      return [memorisee, duNavigateur].find(l => l && Object.hasOwn(TEXTES, l)) ?? "fr";
+    }
+
+    // Seul un choix fait dans le sélecteur est mémorisé, pas la langue devinée
+    choixLangue.addEventListener("change", e => {
+      changerLangue(e.target.value);
+      try { localStorage.setItem("langue", langue); } catch { /* choix valide pour cette visite seulement */ }
+    });
+
+    // --- Lien partageable (#resto=ID) ----------------------------------------
+
+    function lienResto(resto) {
+      return location.href.split("#")[0] + "#resto=" + resto.id;
+    }
+
+    // Menu de partage du téléphone s'il existe, sinon copie du lien
+    async function partager(resto, bouton) {
+      const url = lienResto(resto);
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: resto.nom + " · Je mange-tu là?", url });
+          return;
+        } catch (erreur) {
+          if (erreur.name === "AbortError") return; // la personne a fermé le menu
+          // autre problème : on copie plutôt le lien
+        }
+      }
+      try {
+        await navigator.clipboard.writeText(url);
+      } catch {
+        // Presse-papier refusé, ou page servie sans https
+        afficherMessage(t("lienErreur"));
+        return;
+      }
+      const texte = bouton.querySelector("span");
+      texte.textContent = t("lienCopie");
+      clearTimeout(bouton.minuterie);
+      bouton.minuterie = setTimeout(() => { texte.textContent = t("partager"); }, 2000);
+    }
+
+    // Change le moins possible les filtres pour que ce resto soit visible.
+    // Retourne true si quelque chose a changé.
+    function ajusterFiltresPour(entree) {
+      if (entreesVisibles.includes(entree)) return false;
+      champ.value = "";
+      if (entree.resto.statut !== "Ouvert") {
+        filtreStatut.querySelector("input:not(#ouverts-seulement)").checked = true;
+      }
+      // Périodes de la plus courte à la plus longue, à partir de celle choisie
+      const periodes = [...filtrePeriode.querySelectorAll("input")];
+      const debut = periodes.findIndex(p => p.checked);
+      const derniere = entree.resto.condamnations[0].date;
+      const assezLongue = periodes.slice(debut).find(p =>
+        p.value === "0" || derniere >= reculerDeMois(dateReference, Number(p.value)));
+      assezLongue.checked = true;
+      filtrer();
+      return true;
+    }
+
+    // Ouvre le resto demandé dans l'URL. Un lien invalide ou un ID inconnu est ignoré.
+    function ouvrirLien() {
+      const id = location.hash.match(/^#resto=(\d+)$/)?.[1];
+      const entree = id && entrees.find(e => e.resto.id === Number(id));
+      if (!entree) return;
+      fermerListe();
+      if (ajusterFiltresPour(entree)) {
+        afficherMessage(t("filtresAjustes"));
+        ajusterMargesPopup(); // la barre a une ligne de plus
+      }
+      allerAuResto(entree);
+    }
+    window.addEventListener("hashchange", ouvrirLien); // lien collé dans un onglet déjà ouvert
+
+    changerLangue(langueInitiale());
+    filtrer(); // affichage initial
+    ouvrirLien();
+  </script>
+</body>
+</html>
